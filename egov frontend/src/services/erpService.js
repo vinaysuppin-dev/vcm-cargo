@@ -1,6 +1,9 @@
+import { handleDemoRequest, resetDemoDb } from "./demoStore.js";
+
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const TOKEN_KEY = "easycargo_jwt_v1";
 const ACTIVE_ORG_ID_KEY = "easycargo_active_org_id_v1";
+const DEMO_MODE_KEY = "easycargo_demo_mode_v1";
 
 let authExpiredHandler = null;
 export function setAuthExpiredHandler(fn) {
@@ -36,14 +39,54 @@ export function clearAuthStorage() {
   localStorage.removeItem(ACTIVE_ORG_ID_KEY);
 }
 
+function isStaticDemoHost() {
+  return (
+    typeof window !== "undefined" &&
+    window.location.hostname.endsWith("github.io") &&
+    !import.meta.env.VITE_API_URL
+  );
+}
+
+export function isDemoModeActive() {
+  const token = getAuthToken();
+  return (
+    isStaticDemoHost() ||
+    token.startsWith("demo-token-") ||
+    (typeof sessionStorage !== "undefined" && sessionStorage.getItem(DEMO_MODE_KEY) === "1")
+  );
+}
+
+export function resetDemoData() {
+  return resetDemoDb();
+}
+
 export function parseGstPercent(gstRate) {
   const num = Number.parseFloat(String(gstRate ?? 0).replace("%", ""));
   return Number.isFinite(num) ? num : 0;
 }
 
+async function runDemoFallback(path, options, token, orgId) {
+  if (typeof sessionStorage !== "undefined") {
+    sessionStorage.setItem(DEMO_MODE_KEY, "1");
+  }
+  try {
+    return await handleDemoRequest(path, options, { token, orgId });
+  } catch (err) {
+    if (err.status === 401 && token && !path.startsWith("/auth/login")) {
+      clearAuthStorage();
+      authExpiredHandler?.();
+    }
+    throw err;
+  }
+}
+
 async function apiRequest(path, options = {}) {
   const token = getAuthToken();
   const orgId = getStoredOrgId();
+
+  if (isDemoModeActive()) {
+    return runDemoFallback(path, options, token, orgId);
+  }
 
   const headers = {
     ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -52,18 +95,32 @@ async function apiRequest(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } catch (networkErr) {
+    if (!import.meta.env.VITE_API_URL) {
+      return runDemoFallback(path, options, token, orgId);
+    }
+    throw networkErr;
+  }
 
   const text = await response.text();
   let data = null;
+  let parsedJson = false;
   try {
     data = text ? JSON.parse(text) : null;
+    parsedJson = true;
   } catch {
     data = { error: text };
+  }
+
+  if (!import.meta.env.VITE_API_URL && (!parsedJson || response.status === 404 || response.status === 405 || response.status >= 502)) {
+    return runDemoFallback(path, options, token, orgId);
   }
 
   if (!response.ok) {

@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { erpService } from "../services/erpService";
+import { erpService, isDemoModeActive } from "../services/erpService";
+
+const DEMO_ACCOUNTS = [
+  { label: "Admin (KTC)", staffId: "admin@easycargo.in", password: "admin1234" },
+  { label: "Clerk (KTC)", staffId: "clerk@easycargo.in", password: "demo1234" },
+  { label: "Hub Manager (EC)", staffId: "EMP104", password: "hub1234" },
+];
 
 export default function LoginScreen({ onLogin }) {
   const [branding, setBranding] = useState(null);
@@ -9,16 +15,20 @@ export default function LoginScreen({ onLogin }) {
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [demoMode, setDemoMode] = useState(() => isDemoModeActive());
 
   useEffect(() => {
     let cancelled = false;
     erpService.auth
       .getBranding()
       .then((org) => {
-        if (!cancelled && org) setBranding(org);
+        if (!cancelled) {
+          if (org) setBranding(org);
+          if (isDemoModeActive()) setDemoMode(true);
+        }
       })
       .catch(() => {
-        // Ignore when API is offline; UI displays neutral portal title.
+        if (!cancelled && isDemoModeActive()) setDemoMode(true);
       });
     return () => {
       cancelled = true;
@@ -165,6 +175,28 @@ export default function LoginScreen({ onLogin }) {
               {submitting ? "Signing in..." : "Sign In"}
             </button>
           </form>
+
+          {demoMode && (
+            <div style={{ marginTop: "14px", padding: "10px 12px", borderRadius: "8px", background: "#f1f5f9", border: "1px solid #cbd5e1", fontSize: "12px", color: "#334155" }}>
+              <div style={{ fontWeight: 600, marginBottom: "6px" }}>Browser Demo Mode (Seeded Local Data)</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                {DEMO_ACCOUNTS.map((acc) => (
+                  <button
+                    key={acc.staffId}
+                    type="button"
+                    onClick={() => {
+                      setStaffId(acc.staffId);
+                      setPassword(acc.password);
+                      setFeedback(null);
+                    }}
+                    style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid #94a3b8", background: "#fff", cursor: "pointer", fontSize: "11px", color: "#0f172a" }}
+                  >
+                    {acc.label}: {acc.staffId}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>
